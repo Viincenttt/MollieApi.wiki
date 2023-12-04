@@ -1,98 +1,150 @@
-### Installing the library
-The easiest way to install the Mollie Api library is to use the [Nuget Package](https://www.nuget.org/packages/Mollie.Api).
-```
-Install-Package Mollie.Api
-```
-
-### Creating a API client
-Every API has it's own API client class. For example: PaymentClient, PaymentMethodClient, CustomerClient, MandateClient, SubscriptionClient, IssuerClient and RefundClient classes. All of these API client classes also have their own interface. The recommended way to instantiate API clients, is to use the built in dependency injection extension method:
+### Creating a payment
 ```c#
-builder.Services.AddMollieApi(options => {
-    options.ApiKey = builder.Configuration["Mollie:ApiKey"];
-    options.RetryPolicy = MollieHttpRetryPolicies.TransientHttpErrorRetryPolicy();
-});
-```
-
-Alternatively, you can create the API client manually using the constructor. All API clients require a api/oauth key in the constructor and you can also pass in an optional `HttpClient` object. If you do not pass a `HttpClient` object, one will be created automatically. In the latter case, you are responsible for disposing the API client by calling the `Dispose()` method on the API client object or by using a `using` statement. 
-```c#
-using IPaymentClient paymentClient = new PaymentClient("{yourApiKey}", new HttpClient());
-```
-
-### Example projects
-An example ASP.NET Core web application project is included. In order to use this project you have to set your Mollie API key in the appsettings.json file. The example project demonstrates the Payment API, Mandate API, Customer API and Subscription API. 
-
-### Testing
-During the process of building your integration, it is important to properly test it. You can access the test mode of the Mollie API in two ways: by using the Test API key, or, if you are using organization access tokens or app tokens, by providing the testmode parameter in your API request. If you are using the Test API key, you do not have to set the testmode parameter anywhere. Any entity you create, retrieve, update or delete using a Test API key can only interact with the test system of Mollie, which is completely isolated from the production environment. 
-
-
-### Idempotency and retrying requests
-When issuing requests to an API, there is always a small chance of issues on either side of the connection. For example, the API may not respond to the request within a reasonable timeframe. Your server will then consider the request to have ‘timed out’. However, your request may still arrive at the API eventually and get executed, despite your server considering it a timeout.
-
-Mollie supports the Idempotency-Key industry standard. When sending a request to the Mollie API, you can send along a header with a unique value. If another request is made with the exact same header value within one hour, the Mollie API will return a cached version of the initial response. This way, your API requests become what we call idempotent. Read more on this in the [Mollie documentation on Idempotency](https://docs.mollie.com/overview/api-idempotency)
-
-The library automatically generates a unique GUID for each request and adds it to the Idempotency-Key header. Using a transient fault handling library such as [Polly](https://github.com/App-vNext/Polly), you are able to automatically retry requests in case of a timeout or 5xx status code error using the following example code:
-```c#
-using Polly;
-using Polly.Extensions.Http;
-
-public static class MollieApiClientServiceExtensions {
-        public static IServiceCollection AddMollieApi(this IServiceCollection services, IConfiguration configuration) {
-		MollieConfiguration mollieConfiguration = configuration.GetSection("Mollie").Get<MollieConfiguration>();
-            
-            	services.AddHttpClient<IPaymentClient, PaymentClient>(httpClient => new PaymentClient(mollieConfiguration.ApiKey, httpClient))
-                	.AddPolicyHandler(GetDefaultRetryPolicy());
-	}
-	
-	static IAsyncPolicy<HttpResponseMessage> GetDefaultRetryPolicy() {
-            return HttpPolicyExtensions
-	    	// Timeout errors or 5xx static code errors
-                .HandleTransientHttpError() 
-		// Requests are retried three times, with different intervals
-                .WaitAndRetryAsync(3, retryAttempt => TimeSpan.FromSeconds(Math.Pow(2,
-                    retryAttempt)));
-        }
-}
-```
-
-
-### List of constant value strings
-In the past, this library used enums that were decorated with the EnumMemberAttribute for static values that were defined in the Mollie documentation. We have now moved away from this idea and are using constant strings everywhere. The reason for this is that enum values often broke when Mollie added new values to their API. This means that I had to release a new version every time when Mollie added a new value and all library consumers had to update their version. The following static classes are available with const string values that you can use to set and compare values in your code:
-- Mollie.Api.Models.Payment.PaymentMethod
-- Mollie.Api.Models.Payment.PaymentStatus
-- Mollie.Api.Models.Payment.SequenceType
-- Mollie.Api.Models.Payment.Request.KbcIssuer
-- Mollie.Api.Models.Payment.Response.CreditCardAudience
-- Mollie.Api.Models.Payment.Response.CreditCardSecurity
-- Mollie.Api.Models.Payment.Response.CreditCardFailureReason
-- Mollie.Api.Models.Payment.Response.CreditCardLabel
-- Mollie.Api.Models.Payment.Response.CreditCardFeeRegion
-- Mollie.Api.Models.Payment.Response.PayPalSellerProtection
-- Mollie.Api.Models.Mandate.InvoiceStatus
-- Mollie.Api.Models.Mandate.MandateStatus
-- Mollie.Api.Models.Order.OrderLineDetailsCategory
-- Mollie.Api.Models.Order.OrderLineDetailsType
-- Mollie.Api.Models.Order.OrderLineStatus
-- Mollie.Api.Models.Order.OrderStatus
-- Mollie.Api.Models.Order.OrderLineOperation
-- Mollie.Api.Models.Profile.CategoryCode
-- Mollie.Api.Models.Profile.ProfileStatus
-- Mollie.Api.Models.Refund.RefundStatus
-- Mollie.Api.Models.Settlement.SettlementStatus
-- Mollie.Api.Models.Subscription.SubscriptionStatus
-- Mollie.Api.Models.Connect.AppPermissions
-- Mollie.Api.Models.Onboarding.Response.OnboardingStatus
-- Mollie.Api.Models.Balance.Response.BalanceReport.ReportGrouping
-- Mollie.Api.Models.Balance.Response.BalanceTransaction.BalanceTransactionContextType
-- Mollie.Api.Models.Payment.Locale
-- Mollie.Api.Models.Currency
-- Mollie.Api.Models.CompanyEntityType
-
-You can use these classes similar to how you use enums. For example, when creating a new payment, you can do the following:
-```c#
+using IPaymentClient paymentClient = new PaymentClient("{yourApiKey}");
 PaymentRequest paymentRequest = new PaymentRequest() {
     Amount = new Amount(Currency.EUR, 100.00m),
     Description = "Test payment of the example project",
-    RedirectUrl = "http://google.com",
-	Method = Mollie.Api.Models.Payment.PaymentMethod.Ideal // instead of "Ideal"
+    RedirectUrl = "http://google.com"
 };
+
+PaymentResponse paymentResponse = await paymentClient.CreatePaymentAsync(paymentRequest);
+string checkoutUrl = paymentResponse.Links.Checkout.Href;
+```
+
+If you want to create a payment with a specific paymentmethod, there are seperate classes that allow you to set paymentmethod specific parameters. For example, a bank transfer payment allows you to set the billing e-mail and due date. Have a look at the [Mollie create payment documentation](https://www.mollie.com/nl/docs/reference/payments/create) for more information. 
+
+The full list of payment specific request classes is:
+- ApplePayPaymentRequest
+- BankTransferPaymentRequest
+- CreditCardPaymentRequest
+- GiftcardPaymentRequest
+- IdealPaymentRequest
+- KbcPaymentRequest
+- PayPalPaymentRequest
+- PaySafeCardPaymentRequest
+- Przelewy24PaymentRequest
+- SepaDirectDebitRequest
+
+For example, if you'd want to create a bank transfer payment, you can instantiate a new BankTransferPaymentRequest:
+```c#
+using IPaymentClient paymentClient = new PaymentClient("{yourApiKey}");
+BankTransferPaymentRequest paymentRequest = new BankTransferPaymentRequest();
+// Set bank transfer specific BillingEmail property
+paymentRequest.BillingEmail = "{billingEmail}";
+BankTransferPaymentResponse response = (BankTransferPaymentResponse)await paymentClient.CreatePaymentAsync(paymentRequest);
+```
+
+#### Redirecting a customer to the checkout link
+Once you have created a payment, you can redirect the customer to the checkout link where he can do the actual payment. The `PaymentResponse` object contains a `Links` property that contains the checkout link. 
+```c#
+using IPaymentClient paymentClient = new PaymentClient("{yourApiKey}");
+PaymentRequest paymentRequest = new PaymentRequest() {
+    Amount = new Amount(Currency.EUR, 100.00m),
+    Description = "Test payment of the example project",
+    RedirectUrl = "http://google.com"
+};
+
+PaymentResponse paymentResponse = await paymentClient.CreatePaymentAsync(paymentRequest);
+string checkoutUrl = paymentResponse.Links.Checkout.Href;
+```
+
+#### QR codes
+Some payment methods also support QR codes. In order to retrieve a QR code, you have to set the `includeQrCode` parameter to `true` when sending the payment request. For example:
+```c#
+PaymentRequest paymentRequest = new PaymentRequest() {
+	Amount = new Amount(Currency.EUR, 100.00m),
+	Description = "Description",
+	RedirectUrl = "http://www.mollie.com",
+	Method = PaymentMethod.Ideal
+};
+using IPaymentClient paymentClient = new PaymentClient("{yourApiKey}");
+PaymentResponse result = await this._paymentClient.CreatePaymentAsync(paymentRequest, includeQrCode: true);
+IdealPaymentResponse idealPaymentResult = result as IdealPaymentResponse;
+IdealPaymentResponseDetails idealPaymentDetails = idealPaymentResult.Details;
+string qrCode = idealPaymentDetails.QrCode.Src;
+```
+
+#### Passing multiple payment methods
+It is also possible to pass multiple payment methods when creating a new payment. Mollie will then only show the payment methods you've specified when creating the payment request. 
+```c#
+PaymentRequest paymentRequest = new PaymentRequest() {
+	Amount = new Amount(Currency.EUR, 100.00m),
+	Description = "Description",
+	RedirectUrl = "http://www.mollie.com",
+	Methods = new List<string>() {
+		PaymentMethod.Ideal,
+		PaymentMethod.CreditCard,
+		PaymentMethod.DirectDebit
+	}
+};
+```
+
+### Retrieving a payment by id
+```c#
+using IPaymentClient paymentClient = new PaymentClient("{yourApiKey}");
+PaymentResponse result = await paymentClient.GetPaymentAsync({paymentId});
+```
+
+Keep in mind that some payment methods have specific payment detail values. For example: PayPal payments have reference and customer reference properties. In order to access these properties you have to cast the PaymentResponse to the PayPalPaymentResponse and access the Detail property. 
+
+Take a look at the [Mollie payment response documentation](https://www.mollie.com/nl/docs/reference/payments/get) for a full list of payment methods that have extra detail fields.
+
+The full list of payment specific response classes is:
+- BancontactPaymentResponse
+- BankTransferPaymentResponse
+- BelfiusPaymentResponse
+- CreditCardPaymentResponse
+- GiftcardPaymentResponse
+- IdealPaymentResponse
+- IngHomePayPaymentResponse
+- KbcPaymentResponse
+- PayPalPaymentResponse
+- PaySafeCardPaymentResponse
+- SepaDirectDebitResponse
+- SofortPaymentResponse
+- PointOfSalePaymentResponse
+
+### Updating a payment
+Some properties of a payment can be updated after the payment has been created. 
+```c#
+using IPaymentClient paymentClient = new PaymentClient("{yourApiKey}");
+PaymentUpdateRequest paymentUpdateRequest = new PaymentUpdateRequest() {
+	Description = "Updated description",
+	Metadata = "My metadata"
+};
+PaymentResponse updatedPayment = await this._paymentClient.UpdatePaymentAsync({paymentId}, paymentUpdateRequest);
+```
+
+### Setting metadata
+Mollie allows you to send any metadata you like in JSON notation and will save the data alongside the payment. When you fetch the payment with the API, Mollie will include the metadata. The library allows you to set the metadata JSON string manually, by setting the Metadata property of the PaymentRequest class, but the recommended way of setting/getting the metadata is to use the SetMetadata/Getmetadata methods. 
+
+For example: 
+```c#
+// Custom metadata class that contains the data you want to include in the metadata class. 
+CustomMetadataClass metadataRequest = new CustomMetadataClass() {
+    OrderId = 1,
+    Description = "{customDescription}"
+};
+
+// Create a new payment
+PaymentRequest paymentRequest = new PaymentRequest() {
+    Amount = new Amount(Currency.EUR, 100.00m),
+    Description = "{description}",
+    RedirectUrl = this.DefaultRedirectUrl,
+};
+
+// Set the metadata
+paymentRequest.SetMetadata(metadataRequest);
+
+// When we retrieve the payment response, we can convert our metadata back to our custom class
+using IPaymentClient paymentClient = new PaymentClient("{yourApiKey}");
+PaymentResponse result = await paymentClient.CreatePaymentAsync(paymentRequest);
+CustomMetadataClass metadataResponse = result.GetMetadata<CustomMetadataClass>();
+```
+
+### Retrieving a list of payments
+Mollie allows you to set offset and count properties so you can paginate the list. The offset and count parameters are optional. The maximum number of payments you can request in a single roundtrip is 250. 
+```c#
+using IPaymentClient paymentClient = new PaymentClient("{yourApiKey}");
+ListResponse<PaymentResponse> response = await paymentClient.GetPaymentListAsync("{offset}", "{count}");
 ```
